@@ -24,7 +24,7 @@ def mc_european(S, K, T, r, sigma, q=0.0, option_type="call", n_paths=100_000, s
     else:
         raise ValueError(f"option_type doit être 'call' ou 'put', reçu : {option_type!r}")
 
-    # Step 4 : actualize
+    # Step 4 : discount
     actualized_payoffs = payoff * np.exp(-r*T)
 
     # Step 5 : today price
@@ -40,5 +40,41 @@ def mc_european(S, K, T, r, sigma, q=0.0, option_type="call", n_paths=100_000, s
     return price, standard_error, (ci_low, ci_high)
 
 
+def mc_price(payoffs, T, r):
+    """Monte Carlo price from simulated payoffs paid at a single date T.
+
+    Parameters
+    ----------
+    payoffs : ndarray, shape (n_paths,)
+        Undiscounted amounts, simulated under the risk-neutral measure
+        (drift r - q).
+    T : payment date in years (a float).
+    r : continuous risk-free rate.
+
+    Returns
+    -------
+    price : discounted mean of the payoffs.
+    standard_error : sample std (ddof=1) of discounted payoffs / sqrt(n_paths).
+    (ci_low, ci_high) : 95% confidence interval, price +/- 1.96 * se.
+
+    Raises
+    ------
+    ValueError if there are fewer than 2 payoffs.
+    """
+    n_paths = len(payoffs)
+
+    if n_paths < 2:
+        raise ValueError(f"n_paths = len(payoffs) must be >= 2, received: {n_paths}")
+
+    disc_payoffs = np.exp(-r * T) * payoffs
+
+    price = disc_payoffs.mean()
+
+    std = disc_payoffs.std(ddof=1)
+    se = std / np.sqrt(n_paths)
+    z_alpha = norm.ppf(0.975)
+    ci_low, ci_high = price - z_alpha * se, price + z_alpha * se
+
+    return price, se, (ci_low, ci_high)
 
 
