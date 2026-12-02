@@ -76,5 +76,3 @@ def mc_price(payoffs, T, r):
     ci_low, ci_high = price - z_alpha * se, price + z_alpha * se
 
     return price, se, (ci_low, ci_high)
-
-
