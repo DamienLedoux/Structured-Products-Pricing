@@ -41,21 +41,26 @@ def mc_european(S, K, T, r, sigma, q=0.0, option_type="call", n_paths=100_000, s
 
 
 def mc_price(payoffs, T, r):
-    """Monte Carlo price from simulated payoffs paid at a single date T.
+    """Monte Carlo price from simulated payoffs, paid at a single date or at
+    path-dependent dates.
 
     Parameters
     ----------
     payoffs : ndarray, shape (n_paths,)
         Undiscounted amounts, simulated under the risk-neutral measure
-        (drift r - q).
-    T : payment date in years (a float).
+        (drift r - q). Must be an ndarray, not a list.
+    T : float or ndarray, shape (n_paths,)
+        Payment date(s) in years. A float if every path pays at the same date
+        (e.g. reverse convertible); an array of dates, one per path, if the
+        payment date depends on the path (e.g. autocall). The discount factor
+        exp(-r * T) is applied element-wise by broadcasting.
     r : continuous risk-free rate.
 
     Returns
     -------
-    price : discounted mean of the payoffs.
+    price : mean of the discounted payoffs.
     standard_error : sample std (ddof=1) of discounted payoffs / sqrt(n_paths).
-    (ci_low, ci_high) : 95% confidence interval, price +/- 1.96 * se.
+    (ci_low, ci_high) : 95% confidence interval, price +/- 1.959964 * se.
 
     Raises
     ------

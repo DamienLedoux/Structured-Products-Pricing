@@ -7,8 +7,9 @@ import paths as ps
 
 SEED = 42
 N_PATHS = 200_000
-T = 1.0
-R = 0.05
+T_PRICER = 1.0
+R_PRICER = 0.05
+
 
 # ----------------------------------------------------------------------------------------
 # Deterministic payoff test (no randomness): references computed by hand from the contract
@@ -41,6 +42,39 @@ FAIR_PARAMS = [
 FAIR_IDS = ["base", "k_0.8", "S0_120_T_2_dividend"]
 
 
+# ----------------------------------------------------------------------------------------
+# Autocall: deterministic test (no randomness), references computed by hand from the contract
+# ----------------------------------------------------------------------------------------
+# Set 1: N=100, S0=100, b=1 (B=100), p=0.7 (P=70), c=0.08, T=3, m=3 -> t = 1, 2, 3
+AUTOCALL_BASE = dict(S0=100.0, N=100.0, b=1.0, p=0.7, c=0.08, T=3.0)
+
+AUTOCALL_PARAMS = [
+    # (S0, N, b, p, c, T, paths (S_1..S_m), expected X, expected theta)
+    # SET 1
+    (100.0, 100.0, 1.0, 0.7, 0.08, 3.0,
+     [[105, 50, 40],     # called at 1 (low S_T on purpose)
+      [95, 110, 60],     # called at 2 (low S_T on purpose)
+      [90, 85, 102],     # called at 3 (last date is an observation date)
+      [90, 80, 70],      # never called, S_T = P (inclusive): protected
+      [90, 70, 45],      # never called, S_T < P: capital loss
+      [95, 100, 60]],    # S_2 = B exactly (inclusive): called at 2
+     [108, 116, 124, 100, 45, 116],
+     [1, 2, 3, 3, 3, 2]),
+
+     (80.0, 150.0, 1.05, 0.6, 0.05, 2.0,    # SET 2
+      [[90, 70, 60, 55],    # called at 1
+      [70, 60, 83, 85],     # called at 4
+      [75, 84, 60, 50],     # S2 = B exactly (inclusive): called at 2
+      [70, 60, 55, 48],     # never called, S_T = P exactly (inclusive): protected
+      [50, 40, 30, 20],     # never called, S_T < P: capital loss
+      [82, 79, 70, 50]],    # S1 in (80, 84): above S0, below B, never called
+     [157.5, 180.0, 165.0, 150.0, 37.5, 150.0],
+     [0.5, 2.0, 1.0, 2.0, 2.0, 2.0])   
+    ]
+
+AUTOCALL_IDS = ["base_m3", "m4_T2"]
+
+
 @pytest.mark.parametrize("S0, ST, N, k, c, expected", PAYOFF_PARAMS, ids=["base", "k_0.8_N_130"])
 def test_payoff_deterministic(S0, ST, N, k, c, expected):
     S = np.column_stack([np.full(len(ST), S0), ST])  # shape (n_paths, 2)
@@ -53,18 +87,18 @@ def test_payoff_deterministic(S0, ST, N, k, c, expected):
 # ----------------------------------------------------------------------------------------
 def test_pricer_constant():
     payoffs = np.full(10, 109.0)
-    price, se, _ = mc.mc_price(payoffs=payoffs, T=T, r=R)
-    assert price == pytest.approx(109 * np.exp(-R * T), rel=1e-6), "Error in price"
+    price, se, _ = mc.mc_price(payoffs=payoffs, T=T_PRICER, r=R_PRICER)
+    assert price == pytest.approx(109 * np.exp(-R_PRICER * T_PRICER), rel=1e-6), "Error in price"
     assert se == pytest.approx(0, abs=1e-12), "Error in se (should be 0 for constant payoffs)"
 
 
 def test_pricer_by_hand():
     payoffs = np.array([109, 109, 99, 59], dtype=float)
 
-    theoretical_price = 94 * np.exp(-R * T)                   # mean 94 computed by hand
-    theoretical_se = np.sqrt(1700 / 3) * np.exp(-R * T) / 2   # sample std (ddof=1) by hand, / sqrt(4)
+    theoretical_price = 94 * np.exp(-R_PRICER * T_PRICER)                   # mean 94 computed by hand
+    theoretical_se = np.sqrt(1700 / 3) * np.exp(-R_PRICER * T_PRICER) / 2   # sample std (ddof=1) by hand, / sqrt(4)
 
-    price, se, (ci_low, ci_high) = mc.mc_price(payoffs=payoffs, T=T, r=R)
+    price, se, (ci_low, ci_high) = mc.mc_price(payoffs=payoffs, T=T_PRICER, r=R_PRICER)
 
     assert price == pytest.approx(theoretical_price, rel=1e-6), "Error in price"
     assert se == pytest.approx(theoretical_se, rel=1e-6), "Error in se"
@@ -75,7 +109,7 @@ def test_pricer_by_hand():
 
 def test_pricer_too_few():
     with pytest.raises(ValueError, match="n_paths"):
-        mc.mc_price(payoffs=np.array([100.0]), T=T, r=R)
+        mc.mc_price(payoffs=np.array([100.0]), T=T_PRICER, r=R_PRICER)
 
 
 # ----------------------------------------------------------------------------------------
@@ -139,3 +173,50 @@ def test_independence_n_steps():
 
     # the two samples are independent, so the standard errors add in quadrature
     assert abs(p1 - p12) < 3 * np.sqrt(se1**2 + se12**2)
+
+
+
+# ----------------------------------------------------------------------------------------
+# AUTOCALL PART
+# ----------------------------------------------------------------------------------------
+@pytest.mark.parametrize("S0, N, b, p, c, T, paths, exp_X, exp_theta", AUTOCALL_PARAMS, ids=AUTOCALL_IDS)
+def test_autocall_deterministic(S0, N, b, p, c, T, paths, exp_X, exp_theta):
+    paths = np.array(paths, dtype=float)
+    S = np.column_stack([np.full(len(paths), S0), paths])   # shape (n_paths, m + 1) and columns are S0
+                                                            # and then paths in PARAMS
+    X, theta = pr.autocall_payoff(S=S, N=N, b=b, p=p, c=c, T=T)
+    assert X == pytest.approx(exp_X)
+    assert theta == pytest.approx(exp_theta)
+
+
+def test_autocall_too_few_columns():
+    S = np.full((3, 1), 100.0)
+    with pytest.raises(ValueError, match="columns"):
+        pr.autocall_payoff(S=S, N=100.0, b=1.0, p=0.7, c=0.08, T=3.0)
+
+
+def test_autocall_pricer_with_dates():
+    payoffs = np.array([100.0, 100.0])
+    dates = np.array([1.0, 2.0])
+    r = 0.05
+    a = 100 * np.exp(-r * 1.0)
+    b = 100 * np.exp(-r * 2.0)
+
+    price, se, _ = mc.mc_price(payoffs=payoffs, T=dates, r=r)
+
+    assert price == pytest.approx((a+b)/2)   # (a + b) / 2
+    assert se == pytest.approx(abs(a-b)/2)      # abs(a - b) / 2
+
+
+
+@pytest.mark.parametrize("T, m", [(3.0, 3), (2.0, 4)], ids=["m3_T3", "m4_T2"])
+def test_autocall_all_called_first_date(T, m):
+    S0, N, c, r, sigma = 100.0, 100.0, 0.08, 0.03, 0.2
+
+    S = ps.simulate_gbm_paths(S0=S0, T=T, mu=r, sigma=sigma, n_steps=m, n_paths=N_PATHS, seed=SEED)
+    X, theta = pr.autocall_payoff(S=S, N=N, b=0.01, p=0.7, c=c, T=T)
+
+    price, se, _ = mc.mc_price(payoffs=X, T=theta, r=r)
+
+    assert price == pytest.approx(N * (1 + c) * np.exp(-r * T / m), rel=1e-9)
+    assert se == pytest.approx(0, abs=1e-9)
