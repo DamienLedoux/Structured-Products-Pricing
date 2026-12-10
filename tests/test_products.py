@@ -46,7 +46,6 @@ FAIR_IDS = ["base", "k_0.8", "S0_120_T_2_dividend"]
 # Autocall: deterministic test (no randomness), references computed by hand from the contract
 # ----------------------------------------------------------------------------------------
 # Set 1: N=100, S0=100, b=1 (B=100), p=0.7 (P=70), c=0.08, T=3, m=3 -> t = 1, 2, 3
-AUTOCALL_BASE = dict(S0=100.0, N=100.0, b=1.0, p=0.7, c=0.08, T=3.0)
 
 AUTOCALL_PARAMS = [
     # (S0, N, b, p, c, T, paths (S_1..S_m), expected X, expected theta)
@@ -61,7 +60,8 @@ AUTOCALL_PARAMS = [
      [108, 116, 124, 100, 45, 116],
      [1, 2, 3, 3, 3, 2]),
 
-     (80.0, 150.0, 1.05, 0.6, 0.05, 2.0,    # SET 2
+    # SET 2
+     (80.0, 150.0, 1.05, 0.6, 0.05, 2.0,    
       [[90, 70, 60, 55],    # called at 1
       [70, 60, 83, 85],     # called at 4
       [75, 84, 60, 50],     # S2 = B exactly (inclusive): called at 2
@@ -220,3 +220,59 @@ def test_autocall_all_called_first_date(T, m):
 
     assert price == pytest.approx(N * (1 + c) * np.exp(-r * T / m), rel=1e-9)
     assert se == pytest.approx(0, abs=1e-9)
+
+
+AUTOCALL_CROSS_PARAMS = [
+    # (S0, N, T, m, r, sigma, q)
+    (100.0, 100.0, 3.0, 1, 0.05, 0.20, 0.00),   # m = 1, no dividend
+    (100.0, 150.0, 3.0, 3, 0.05, 0.20, 0.02),   # dividend
+    (120.0, 100.0, 5.0, 4, 0.03, 0.40, 0.02),   # S0 != 100, T != 3, other r, sigma
+]
+
+@pytest.mark.parametrize("S0, N, T, m, r, sigma, q", AUTOCALL_CROSS_PARAMS, ids=["m1", "m3_dividend", "m4_S0_120"])
+def test_autocall_vs_reverse(S0, N, T, m, r, sigma, q):
+    c_rc = 0.0  # no coupons for the reverse convertible
+    S = ps.simulate_gbm_paths(S0=S0, T=T, mu=r, sigma=sigma, n_steps=m, n_paths=N_PATHS, q=q, seed=SEED)
+
+    # 1. Autocall never called
+    X, theta = pr.autocall_payoff(S=S, N=N, b=100.0, p=1.0, c=0.08, T=T)
+    
+    # 2. Reverse convertible on the same S (same paths)
+    X_rc = pr.reverse_convertible_payoff(S=S, N=N, k=1.0, c=c_rc)
+
+    # 3. Compare Never-called Autocall and reverse convertible
+    assert X == pytest.approx(X_rc, abs = 1e-9), "Problem : Never called autocall != Reverse convertible on same paths"
+
+    # 4. Check that theta = T everywhere (bc never called)
+    assert theta == pytest.approx(T, abs = 1e-9), "Problem : Theta is not always equal to T"
+
+    # 5. Check that the pricing remains accurate with regard to theory
+    price, se, _ = mc.mc_price(payoffs=X, T=theta, r=r)
+    ref = N*np.exp(-r*T) - (N/S0) * bs.bs_put(S0, S0, T, r, sigma, q)
+
+    assert abs(price - ref) < 3*se, "Problem : The price is not accurate"
+
+
+def test_autocall_price_increasing_in_c():
+    # 1. Basic parameters
+    S0, N, T, m, r, sigma, b, p, q = 100.0, 100.0, 3.0, 3, 0.05, 0.2, 1.0, 0.7, 0.0
+    c1 = 0.04
+    c2 = 0.08
+
+    # 2. Only one simulation of S, so we can compare only the coupon impact on price
+    S = ps.simulate_gbm_paths(S0=S0, T=T, mu=r, sigma=sigma, n_steps=m, n_paths=N_PATHS, q=q, seed=SEED)
+
+    # 3. Payoffs and then price
+    payoff_c1, theta_1 = pr.autocall_payoff(S=S, N=N, b=b, p=p, c=c1, T=T)
+    payoff_c2, theta_2 = pr.autocall_payoff(S=S, N=N, b=b, p=p, c=c2, T=T)
+    price_autocall_c1, _, _ = mc.mc_price(payoffs = payoff_c1, T=theta_1, r=r)
+    price_autocall_c2, _, _ = mc.mc_price(payoffs = payoff_c2, T=theta_2, r=r)
+
+    # 4. Assert : price(c2) > price(c1), strictly
+    # When autocall is called, payoff is N(1+tau*c), therefore it is increasing with c.
+    # So, with all else equal, price of autocall with higher coupon should be higher than 
+    # price of autocall with lower coupon because higher-coupon payoff is also higher.
+    # That is what we check here :
+    assert theta_1 == pytest.approx(theta_2), "Dates on which the autocalled is called should not be impacted by coupons"
+    assert price_autocall_c2 > price_autocall_c1, "Problem : higher coupon autocall not more expensive than lower coupon one"
+    # No need to check with the tolerance with se because same S (same paths so no noise)
