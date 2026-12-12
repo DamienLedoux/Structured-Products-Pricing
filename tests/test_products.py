@@ -45,7 +45,20 @@ FAIR_IDS = ["base", "k_0.8", "S0_120_T_2_dividend"]
 # ----------------------------------------------------------------------------------------
 # Autocall: deterministic test (no randomness), references computed by hand from the contract
 # ----------------------------------------------------------------------------------------
-# Set 1: N=100, S0=100, b=1 (B=100), p=0.7 (P=70), c=0.08, T=3, m=3 -> t = 1, 2, 3
+
+# ----------------------------------------------------------------------------------------
+# Autocall: shared base parameters for the property tests (monotonicity, se scaling)
+# ----------------------------------------------------------------------------------------
+
+# basic parameters for autocalls
+AUTOCALL_BASE = dict(S0=100.0, N=100.0, T=3.0, m=3, r=0.05, sigma=0.2, q=0.0, b=1.0, p=0.7, c=0.08)
+
+# utility function in order to lighten the script below
+def _simulate_autocall(n_paths=N_PATHS):
+    """Simulate paths with the base autocall parameters (n_steps = m)."""
+    P = AUTOCALL_BASE
+    return ps.simulate_gbm_paths(S0=P["S0"], T=P["T"], mu=P["r"], sigma=P["sigma"], n_steps=P["m"], n_paths=n_paths, q=P["q"], seed=SEED)
+
 
 AUTOCALL_PARAMS = [
     # (S0, N, b, p, c, T, paths (S_1..S_m), expected X, expected theta)
@@ -255,18 +268,18 @@ def test_autocall_vs_reverse(S0, N, T, m, r, sigma, q):
 
 def test_autocall_price_increasing_in_c():
     # 1. Basic parameters
-    S0, N, T, m, r, sigma, b, p, q = 100.0, 100.0, 3.0, 3, 0.05, 0.2, 1.0, 0.7, 0.0
-    c1 = 0.04
+    P = AUTOCALL_BASE
+    c1 = 0.04 # different coupons : c1 < c2
     c2 = 0.08
 
     # 2. Only one simulation of S, so we can compare only the coupon impact on price
-    S = ps.simulate_gbm_paths(S0=S0, T=T, mu=r, sigma=sigma, n_steps=m, n_paths=N_PATHS, q=q, seed=SEED)
+    S = _simulate_autocall()
 
     # 3. Payoffs and then price
-    payoff_c1, theta_1 = pr.autocall_payoff(S=S, N=N, b=b, p=p, c=c1, T=T)
-    payoff_c2, theta_2 = pr.autocall_payoff(S=S, N=N, b=b, p=p, c=c2, T=T)
-    price_autocall_c1, _, _ = mc.mc_price(payoffs = payoff_c1, T=theta_1, r=r)
-    price_autocall_c2, _, _ = mc.mc_price(payoffs = payoff_c2, T=theta_2, r=r)
+    payoff_c1, theta_1 = pr.autocall_payoff(S=S, N=P["N"], b=P["b"], p=P["p"], c=c1, T=P["T"])
+    payoff_c2, theta_2 = pr.autocall_payoff(S=S, N=P["N"], b=P["b"], p=P["p"], c=c2, T=P["T"])
+    price_autocall_c1, _, _ = mc.mc_price(payoffs=payoff_c1, T=theta_1, r=P["r"])
+    price_autocall_c2, _, _ = mc.mc_price(payoffs=payoff_c2, T=theta_2, r=P["r"])
 
     # 4. Assert : price(c2) > price(c1), strictly
     # When autocall is called, payoff is N(1+tau*c), therefore it is increasing with c.
@@ -276,3 +289,47 @@ def test_autocall_price_increasing_in_c():
     assert theta_1 == pytest.approx(theta_2), "Dates on which the autocalled is called should not be impacted by coupons"
     assert price_autocall_c2 > price_autocall_c1, "Problem : higher coupon autocall not more expensive than lower coupon one"
     # No need to check with the tolerance with se because same S (same paths so no noise)
+
+
+def test_autocall_price_decreasing_in_p():
+    # 1. Basic parameters
+    P = AUTOCALL_BASE
+    p1 = 0.6 # different p : p1 < p2
+    p2 = 0.9
+
+    # 2. Only one simulation of S, so we can compare only the coupon impact on price
+    S = _simulate_autocall()
+
+    # 3. Payoffs and then price for each p
+    payoff_c1, theta_1 = pr.autocall_payoff(S=S, N=P["N"], b=P["b"], p=p1, c=P["c"], T=P["T"])
+    payoff_c2, theta_2 = pr.autocall_payoff(S=S, N=P["N"], b=P["b"], p=p2, c=P["c"], T=P["T"])
+    price_autocall_p1, _, _ = mc.mc_price(payoffs=payoff_c1, T=theta_1, r=P["r"])
+    price_autocall_p2, _, _ = mc.mc_price(payoffs=payoff_c2, T=theta_2, r=P["r"])
+
+
+    # 4. Assert theta1 == approx(theta2) (called).
+    assert theta_1 == pytest.approx(theta_2), "Dates on which the autocalled is called should not be impacted by protective barrier"
+
+    # 5. Assert: price(p2) < price(p1), strictly.
+    # Path by path: called paths get the same amount (the call does not depend on p).
+    # For a never-called path with p1*S0 <= S_T < p2*S0, the investor gets N with p1
+    # but N*S_T/S0 < N with p2. No path receives more with p2, and some receive less,
+    # so the mean must decrease (independant with the simulation).
+    assert price_autocall_p2 < price_autocall_p1, "Problem : more protective autocall less expensive than lesser protective one"
+    # No tolerance in se: same S, so no noise between the two prices.
+
+
+def test_autocall_se_scaling():
+    # basic parameters
+    P = AUTOCALL_BASE
+    S_large = _simulate_autocall(n_paths=N_PATHS)       
+    S_small = _simulate_autocall(n_paths=N_PATHS // 4)  # different n_paths
+
+    # 2. For each size, simulate paths, compute payoffs, calculate price and se
+    payoff_large, theta_large = pr.autocall_payoff(S=S_large, N=P["N"], b=P["b"], p=P["p"], c=P["c"], T=P["T"])
+    payoff_small, theta_small = pr.autocall_payoff(S=S_small, N=P["N"], b=P["b"], p=P["p"], c=P["c"], T=P["T"])
+    _, se_large_n, _ = mc.mc_price(payoffs=payoff_large, T=theta_large, r=P["r"])
+    _, se_small_n, _ = mc.mc_price(payoffs=payoff_small, T=theta_small, r=P["r"])
+
+    # 3. Assert : se_small / 2 == approx(se_large, rel=0.05).
+    assert se_small_n / 2 == pytest.approx(se_large_n, rel=0.05), "Problem : Theory is not met by simulation. Theory states 4 times greater the simulation, 2 times lower the se"
