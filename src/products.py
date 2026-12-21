@@ -95,3 +95,61 @@ def autocall_payoff(S, N, b, p, c, T):
     theta = np.where(any_call, tau*T/m, T) # payment date
 
     return X, theta
+
+
+def bisect_fair_coupon(price_fn, target, c_low, c_high, tol=1e-8) :
+    """Find the coupon c such that price_fn(c) = target, by bisection.
+
+    Solves f(c) = price_fn(c) - target = 0 on [c_low, c_high]. Each iteration
+    halves the interval, so about log2((c_high - c_low) / tol) evaluations of
+    price_fn are needed.
+
+    Parameters
+    ----------
+    price_fn : callable
+        Takes a coupon c (float) and returns a price (float). It must be
+        increasing in c, and deterministic: a Monte Carlo price_fn must reuse
+        the same simulated paths at every call (otherwise f is noisy and the
+        bisection can fail). Monotonicity is assumed, not checked.
+    target : price to reach (e.g. the nominal for a product issued at par).
+    c_low, c_high : search interval, with c_low < c_high.
+    tol : stop when c_high - c_low <= tol.
+
+    Returns
+    -------
+    c : float
+        Midpoint of the final interval, within tol of the root.
+
+    Raises
+    ------
+    ValueError if c_low >= c_high, tol <= 0, or the root is not in the
+    interval (f(c_low) > 0 or f(c_high) < 0).
+    """
+
+    # 1. validate: c_low < c_high and tol > 0 (ValueError otherwise)
+    if c_low >= c_high :
+        raise ValueError(f"c_low should be strictly lower than c_high. ci_low = {c_low}, c_high = {c_high}")
+    if tol <=0 :
+        raise ValueError(f"tolerance should be strictly higher than zero. Tol received = {tol}")
+
+    # 2. f_low, f_high
+    f_low = price_fn(c_low) - target
+    f_high = price_fn(c_high) - target
+
+    # 3. check f_low <= 0 <= f_high, else ValueError (put f_low and f_high in the message)
+    if not(f_low <= 0 <= f_high) :
+        raise ValueError(f"The root is not bracketed: need f(c_low) <= 0 <= f(c_high). As of now, f_low = {f_low} and f_high = {f_high}")
+
+    # 4. loop while c_high - c_low > tol:
+    #       c_mid ; f_mid
+    #       move the left or the right end
+    while c_high - c_low > tol :
+        c_mid = (c_low + c_high) / 2
+        f_mid = price_fn(c_mid) - target
+        if f_mid < 0 :
+            c_low = c_mid
+        else :
+            c_high = c_mid
+
+    # 5. return the midpoint of the final interval
+    return (c_low + c_high) / 2

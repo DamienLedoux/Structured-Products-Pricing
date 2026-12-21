@@ -333,3 +333,117 @@ def test_autocall_se_scaling():
 
     # 3. Assert : se_small / 2 == approx(se_large, rel=0.05).
     assert se_small_n / 2 == pytest.approx(se_large_n, rel=0.05), "Problem : Theory is not met by simulation. Theory states 4 times greater the simulation, 2 times lower the se"
+
+
+# ----------------------------------------------------------------------------------------
+# Fair coupon solver: bisection on a deterministic price function
+# ----------------------------------------------------------------------------------------
+SOLVER_TOL = 1e-8
+
+SOLVER_PARAMS = [
+    # (a, b, target, c_low, c_high, root) with price_fn(c) = a + b*c
+    # root computed by hand: (target - a) / b
+    (80.0,  50.0, 100.0, 0.0, 1.0, 0.4),     # (100 - 80) / 50
+    (90.0,  20.0, 100.0, 0.0, 1.0, 0.5),     # (100 - 90) / 20, other slope
+    (50.0, 200.0, 100.0, 0.0, 1.0, 0.25),    # (100 - 50) / 200, steep slope
+    (60.0,  40.0,  96.0, 0.0, 1.0, 0.9),     # (96 - 60) / 40, root close to c_high
+    (95.0, 100.0,  95.5, 0.0, 0.5, 0.005),   # (95.5 - 95) / 100, root close to c_low
+    (80.0,  50.0, 100.0, 0.2, 0.6, 0.4),     # same root as set 1, narrower interval, c_low != 0
+]
+SOLVER_IDS = ["root_0.4", "root_0.5", "steep_slope", "root_near_high", "root_near_low",
+              "narrow_interval"]
+
+# Non-linear price function: price_fn(c) = 100 * exp(c), root chosen first
+NONLINEAR_ROOT = 0.3
+NONLINEAR_TARGET = 100.0 * np.exp(NONLINEAR_ROOT)
+
+# Root not bracketed: price_fn(c) = 80 + 50*c, target = 100 (root = 0.4)
+NOT_BRACKETED_PARAMS = [
+    # (c_low, c_high)
+    (0.5, 1.0),   # f(c_low) = 105 - 100 = +5 > 0 : root is to the left of the interval
+    (0.0, 0.3),   # f(c_high) = 95 - 100 = -5 < 0 : root is to the right of the interval
+]
+NOT_BRACKETED_IDS = ["root_left_of_interval", "root_right_of_interval"]
+
+# Invalid arguments
+INVALID_PARAMS = [
+    # (c_low, c_high, tol)
+    (0.5, 0.2, 1e-8),    # c_low > c_high
+    (0.3, 0.3, 1e-8),    # c_low == c_high
+    (0.0, 1.0, 0.0),     # tol = 0
+    (0.0, 1.0, -1e-8),   # tol < 0
+]
+INVALID_IDS = ["c_low_above_c_high", "c_low_equals_c_high", "tol_zero", "tol_negative"]
+
+# Root exactly at an end of the interval: price_fn(c) = 80 + 50*c
+BOUNDARY_PARAMS = [
+    # (target, expected_root)
+    (80.0, 0.0),     # f(c_low) = 0 exactly: root at the left end of [0, 1]
+    (130.0, 1.0),    # f(c_high) = 0 exactly: root at the right end of [0, 1]
+]
+BOUNDARY_IDS = ["root_at_c_low", "root_at_c_high"]
+
+
+@pytest.mark.parametrize("a, b, target, c_low, c_high, root", SOLVER_PARAMS, ids=SOLVER_IDS)
+def test_bisect_linear(a, b, target, c_low, c_high, root):
+    price_fn = lambda c: a + b * c
+    c = pr.bisect_fair_coupon(price_fn, target, c_low, c_high, tol=SOLVER_TOL)
+    assert abs(c - root) <= SOLVER_TOL   #(reference = hand-computed root)
+
+def test_bisect_nonlinear():
+    price_fn = lambda c: 100 * np.exp(c)   #(increasing, not a straight line)
+    c0 = NONLINEAR_ROOT
+    target = NONLINEAR_TARGET
+    c_low, c_high = 0.0, 1.0
+    c = pr.bisect_fair_coupon(price_fn, target, c_low, c_high, tol=SOLVER_TOL)
+
+    # assert: bisect result close to c0 within tol
+    assert abs(c - c0) <= SOLVER_TOL
+    # idea: the reference root is chosen first, the target is derived from it,
+    # so the reference is independent of the solver
+
+@pytest.mark.parametrize("c_low, c_high", [(0.41, 1.5), (0.0, 0.39)], ids=["root_left", "root_right"])
+def test_bisect_root_not_bracketed(c_low, c_high):
+    price_fn = lambda c: 80 + 50 * c
+    target = 100
+
+    # case root_left : interval entirely to the right of 0.4 (f_low > 0)
+    # case root_right: interval entirely to the left of 0.4 (f_high < 0)
+
+    with pytest.raises(ValueError, match="bracketed"):
+        pr.bisect_fair_coupon(price_fn, target, c_low, c_high, tol=SOLVER_TOL)
+        # with pytest.raises(ValueError)
+
+
+@pytest.mark.parametrize(
+    "c_low, c_high, tol, msg",
+    [
+        (0.5, 0.4, 1e-8, "strictly lower"),     # c_low > c_high
+        (0.4, 0.4, 1e-8, "strictly lower"),     # c_low == c_high
+        (0.0, 1.0, 0.0, "strictly higher"),        # tol = 0
+        (0.0, 1.0, -1e-8, "strictly higher"),      # tol < 0
+    ],
+    ids=["c_low_above_c_high", "c_low_equals_c_high", "tol_zero", "tol_negative"],
+)
+
+def test_bisect_invalid_arguments(c_low, c_high, tol, msg):
+    price_fn = lambda c: 80 + 50 * c
+    target = 100
+    with pytest.raises(ValueError, match=msg):
+        pr.bisect_fair_coupon(price_fn, target, c_low, c_high, tol=tol)
+
+
+@pytest.mark.parametrize("target, root", BOUNDARY_PARAMS, ids=BOUNDARY_IDS)
+def test_bisect_root_at_boundary(target, root):
+    tol = SOLVER_TOL
+    price_fn = lambda c: 80 + 50 * c
+    c_low, c_high = 0.0, 1.0
+    c = pr.bisect_fair_coupon(price_fn, target, c_low, c_high, tol=tol)
+    assert abs(c - root) <= tol
+
+def test_bisect_width_equals_tol():
+    price_fn = lambda c: 80 + 50 * c
+    target = 100
+    c_low, c_high, tol = 0.0, 0.5, 0.5   # initial width == tol: the loop must not run
+    c = pr.bisect_fair_coupon(price_fn, target, c_low, c_high, tol=tol)
+    assert c == pytest.approx(0.25)      # midpoint of [0, 0.5], computed by hand
