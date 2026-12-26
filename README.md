@@ -1,73 +1,101 @@
 # Structured Products Pricing
 
-Pricing and hedging of structured products in Python.
+Pricing and hedging of equity structured products in Python, built from scratch with NumPy and SciPy.
 
-The project follows the work of a **structurer**: **price** a product, **hedge** it (delta-hedging) and **measure the P&L** of the hedge. All the code is written and tested so that every line can be explained.
+The project follows the work of a **structurer**: **price** a product, understand **what drives its coupon**, **hedge** an option and **measure the P&L** of the hedge. The logic is tested independently of the code it checks.
 
-## What is done
+## Highlights
 
-### Phase 1: foundations
+- Black-Scholes prices and analytical Greeks, validated against finite differences.
+- Monte Carlo pricing on simulated GBM paths, with standard errors and confidence intervals.
+- Delta-hedging simulator: discrete rebalancing, wrong volatility, transaction costs.
+- Reverse convertible and autocall pricing, with a fair coupon solver.
 
-- **Black-Scholes** with continuous dividend yield: call and put prices.
-- **Analytical Greeks**: delta, gamma, vega, rho, theta (call and put).
-- **European Monte Carlo**: price, standard error and 95% confidence interval, validated against the closed formula.
-- **Notebook 01**: Greeks curves, effect of maturity on gamma, Monte Carlo convergence.
+## 1. Structured products
 
-![Monte Carlo convergence](docs/mc_convergence.png)
+### Products
 
-### Phase 2: delta-hedging
+Nominal `N = 100`, investor's point of view.
 
-- **Path simulation**: geometric Brownian motion with an exact scheme (no discretisation error, whatever the number of steps).
-- **Delta-hedging simulator**: a seller sells a call, hedges it in delta at discrete dates, and the function returns the final hedging P&L on every simulated path.
-- **Transaction costs** (proportional to the traded notional) and **wrong volatility** (the stock moves with a volatility different from the one used to price and hedge).
-- **Notebook 02**: P&L distributions, convergence rate of the hedging error, effect of a wrong volatility, transaction costs, risk-versus-cost trade-off, role of gamma.
+- **Reverse convertible**: a bond minus a put. A coupon is always paid; the capital is at risk if the final price is below the strike `K = k * S0`.
+- **Autocall**: at each yearly date, if the stock is above the call barrier `b * S0`, the note is redeemed with all coupons accrued so far. If it is never called, the nominal is repaid if the final price is above the protection barrier `p * S0`; otherwise the investor bears the fall of the stock from `S0`.
 
-#### The question behind phase 2
+The **fair coupon** `c*` is the coupon for which the product is worth exactly `N` at issue. It has a closed formula for the reverse convertible (checked by Monte Carlo) and is found by bisection for the autocall.
 
-A structurer sells a call and hedges it in delta. **How much is left at maturity, and why?** In continuous time, with the right volatility, the P&L is zero. In practice it is not, for three reasons: discrete rebalancing, wrong volatility, and transaction costs.
+### Base case
 
-#### Main results
+`S0 = 100`, `T = 3` years, `r = 5%`, `sigma = 20%`, no dividend, `b = 100%`, `p = 70%`, 200,000 paths.
 
-Setup: European call, `S0 = K = 100`, `T = 1`, `r = 5%`, `sigma_impl = 20%`, stock simulated with drift `mu = r`. P&L discounted to date 0 (the premium is 10.45).
+| Product | Total fair coupon | Per year | Probability of capital loss | Expected life (years) |
+|---|---|---|---|---|
+| Reverse convertible, k = 100% | 24.31% | 8.10% | 39.8% | 3.00 |
+| Reverse convertible, k = 70% | 17.59% | 5.86% | 9.9% | 3.00 |
+| Autocall, p = 70% | depends on call date | 11.82% | 8.3% | 1.75 |
 
-**1. The P&L is centred on 0 and its spread shrinks as we rebalance more often.**
+The autocall rate is higher but **conditional**: it is paid only if the note is called (about 76% of paths). With a similar 70% threshold, its losses are also much deeper: below it, repayment drops to `N * S_T / S0`, whereas the reverse convertible declines progressively from `N`.
+
+![Autocall call dates](docs/autocall_call_dates.png)
+
+### What drives the fair coupon?
+
+![Fair coupon sensitivities](docs/autocall_sensitivities.png)
+
+- **Volatility**: the investor sells downside protection, which is worth more when volatility is high.
+- **Call barrier**: a higher barrier makes an early call less likely.
+- **Protection barrier**: a higher barrier means less protection.
+
+A higher coupon is always paid for, with more risk or a lower chance of receiving it.
+
+Over 20 independent seeds, the autocall fair coupon averages 11.74% with a standard deviation of 0.04 percentage points (the table uses one seed).
+
+## 2. Delta-hedging
+
+A seller sells a European call and hedges it in delta at discrete dates. **What is left at maturity, and why?**
+
+Setup: `S0 = K = 100`, `T = 1`, `r = 5%`, `sigma = 20%`, premium 10.45.
+
+**The hedging error shrinks as we rebalance more often.**
 
 | Rebalancing dates | 4 | 12 | 52 | 252 |
 |---|---|---|---|---|
-| Mean of discounted P&L | -0.03 | 0.00 | 0.00 | 0.00 |
 | Std of discounted P&L | 3.06 | 1.84 | 0.91 | 0.41 |
 
 ![P&L distribution](docs/hedge_pnl_distribution.png)
 
-**2. The replication error decays like 1/√n.** On a log-log scale the standard deviation of the P&L is a straight line of slope -0.485 (theory: -0.5). It follows the asymptotic formula `sqrt(pi/4) * vega * sigma * sqrt(dt)`, slightly below it for very few dates (the formula is an asymptotic result).
+**It decays like 1/√n** (fitted log-log slope: -0.485, theory: -0.5).
 
 ![Std vs rebalancing frequency](docs/hedge_std_loglog.png)
 
-**3. A wrong volatility has a first-order effect.** If the real volatility is `sigma_real` and the seller hedges with `sigma_impl`, the mean discounted P&L matches `C(sigma_impl) - C(sigma_real)`: the seller wins when the option was sold too expensive, and loses otherwise. A 5-point gap in volatility moves the mean P&L by about 1.9, against a standard deviation of 0.4 at daily rebalancing.
+**A wrong volatility has a first-order effect.** The mean P&L matches `C(sigma_implied) - C(sigma_real)`: a 5-point volatility gap moves it by almost 2.
 
-![P&L vs real volatility](docs/vol_error.png)
+![P&L vs real volatility](docs/P%26L_VS_real_vol.png)
 
-**4. Rebalancing more often is not free.** The average transaction cost grows roughly like √n while the replication error decays like 1/√n. With a cost of 0.1% of the traded notional, the two curves cross at around 200 to 250 rebalancing dates. This crossing is **not** an optimal frequency: the optimum depends on what the structurer minimises (risk aversion) and on the cost level.
+**Rebalancing is not free.** With a 0.1% proportional cost, the average cost exceeds the standard deviation of the replication error beyond roughly 200 to 250 dates. This crossing is not an optimal frequency, which depends on risk aversion and cost level.
 
 ![Risk vs cost trade-off](docs/tradeoff.png)
+
+## 3. Foundations
+
+Black-Scholes with continuous dividend yield, Greeks, and European Monte Carlo converging to the closed formula.
+
+![Monte Carlo convergence](docs/mc_convergence.png)
 
 ## Repository layout
 
 ```
-Structured-Products-Pricing/
 ├── src/
 │   ├── black_scholes.py     prices and Greeks
-│   ├── monte_carlo.py       European Monte Carlo pricer
+│   ├── monte_carlo.py       Monte Carlo pricers
 │   ├── paths.py             GBM path simulation (exact scheme)
-│   └── hedging.py           delta-hedging P&L simulator
+│   ├── hedging.py           delta-hedging P&L simulator
+│   └── products.py          product payoffs and fair coupon solver
 ├── tests/                   pytest tests for each module
-├── notebooks/               exploration and results (import src/)
-├── docs/                    figures used in this README
-├── pyproject.toml           pytest configuration
-└── README.md
+├── notebooks/
+│   ├── 01_black_scholes_greeks_mc.ipynb
+│   ├── 02_delta_hedging.ipynb
+│   └── 03_pricing.ipynb
+└── docs/                    figures
 ```
-
-The logic lives in `src/`. Notebooks only contain calls and plots.
 
 ## Installation
 
@@ -77,77 +105,49 @@ cd Structured-Products-Pricing
 conda create -n structu python=3.11
 conda activate structu
 conda install numpy scipy pandas matplotlib pytest jupyter
-```
-
-Run the tests (from the project root):
-
-```bash
 pytest -v
 ```
 
-## Usage examples
+## Usage example
+
+Run from a script or notebook with `src/` on the Python path.
 
 ```python
-import black_scholes as bs
-import monte_carlo as mc
 from paths import simulate_gbm_paths
-from hedging import delta_hedge_pnl
+from monte_carlo import mc_price
+from products import autocall_payoff, bisect_fair_coupon
 
-# Reference case: S = K = 100, T = 1, r = 5%, sigma = 20%, q = 0
-bs.bs_call(100, 100, 1.0, 0.05, 0.20)     # 10.4506
-bs.bs_delta_call(100, 100, 1.0, 0.05, 0.20)
+# One time step per observation date
+S = simulate_gbm_paths(S0=100, T=3.0, mu=0.05, sigma=0.20,
+                       n_steps=3, n_paths=200_000, seed=42)
 
-# Monte Carlo: price, standard error, 95% confidence interval
-price, se, (low, high) = mc.mc_european(
-    100, 100, 1.0, 0.05, 0.20, option_type="call", n_paths=1_000_000, seed=42
-)
+def price(c):
+    X, theta = autocall_payoff(S, N=100, b=1.0, p=0.7, c=c, T=3.0)
+    value, _, _ = mc_price(X, T=theta, r=0.05)
+    return value
 
-# Simulated stock paths: shape (n_paths, n_steps + 1), column 0 = S0
-S = simulate_gbm_paths(S0=100, T=1.0, mu=0.05, sigma=0.20,
-                       n_steps=252, n_paths=40_000, seed=42)
-
-# Final P&L of a short call hedged in delta at each date, shape (n_paths,)
-# (not discounted: multiply by exp(-r*T) to compare with the premium)
-pnl = delta_hedge_pnl(S, K=100, T=1.0, r=0.05, sigma_impl=0.20, c=0.0)
+bisect_fair_coupon(price, target=100, c_low=0.0, c_high=1.0)   # about 0.118
 ```
-
-Conventions: `T` in years, `r` and `q` annualised and continuous, vega for a volatility change of 1.00 and theta per year. In the hedging module, `c` is a proportional cost charged on rebalancing trades only (no cost on the initial purchase nor on the final liquidation), and dividends are not supported yet (`q` must be 0).
 
 ## Validation
 
-Over 130 tests. They are designed to be **independent** of the code they check:
+179 tests, designed to be independent of the code they check:
 
-- the put is coded with N(-d2) and N(-d1), then checked with **put-call parity**;
-- each Greek is compared with a **numerical derivative** (centred finite differences) of the price;
-- relations between call and put (for example delta call - delta put = e^(-qT)) are tested separately;
-- Monte Carlo must find Black-Scholes within 3 standard errors, on varied parameter sets (ATM, ITM, OTM, short and long maturities, zero and non-zero dividend);
-- the standard error must decay like 1/√N, and results are reproducible with a fixed seed;
-- simulated paths must have the exact theoretical mean and variance of the log-return at **every** date, not only at maturity;
-- the hedging cost test rebuilds the total cost from Black-Scholes deltas with a closed sum, and the replication test compares the standard deviation of the P&L with an asymptotic formula and its slope in `1/√n`.
+- put-call parity and finite-difference Greeks;
+- Monte Carlo against Black-Scholes, within 3 standard errors;
+- cross-checks between the autocall and the reverse convertible, and exact barrier cases;
+- the coupon solver tested on functions with known roots.
 
-Every test was checked by **deliberately breaking the code** (wrong sign, missing capitalisation, wrong axis, `T` instead of `T - t_k` in the delta, ...) to make sure the expected test fails. Statistical tolerances are expressed in standard errors, not as arbitrary thresholds.
-
-## Roadmap
-
-| Phase | Content | Status |
-|---|---|---|
-| 1. Foundations | Black-Scholes, Greeks, European Monte Carlo | Done |
-| 2. Hedging | Delta-hedging simulator: P&L, discrete rebalancing, transaction costs, wrong volatility | Done |
-| 3. Structured product | Reverse convertible, then simplified autocall, priced by Monte Carlo | To do |
-| 4. Realism | Volatility surface (market data), SVI, local volatility | Bonus |
-| 5. Polish | Results notebooks, documentation | Ongoing |
+The tests were challenged by **deliberately breaking the code** to make sure that the expected test fails.
 
 ## Limits of the model
 
-- **Constant volatility**: Black-Scholes ignores the volatility smile observed on the market. The hedge uses one `sigma_impl` for the whole life of the option.
-- **No jumps**: prices move continuously between rebalancing dates, so the `1/√n` law of the hedging error would not hold with gaps.
-- **Simple costs**: proportional costs only, no bid-ask spread depending on liquidity, no market impact, and no cost on the initial purchase or the final liquidation.
-- **European call only** for now, with no dividend in the hedging module and a single rate for lending and borrowing.
-- **Rebalancing on a fixed calendar**, decided in advance, whatever the market does.
-- **Monte Carlo without variance reduction** (antithetic variates not implemented yet).
-- No real market data is used yet.
-
-These limits are the specification of the next steps: a volatility surface built from market data, then local volatility (Dupire).
+- **Constant volatility**, with no smile or skew, and no jumps.
+- **No issuer credit risk**, no margin or fees.
+- **Constant rate**, and no dividends in the structured product examples.
+- **Not calibrated on market data**: volatility is an assumption.
+- **Risk-neutral probabilities** are pricing tools, not forecasts.
+- **Simplified transaction costs** in the hedging simulator.
 
 ## Author
 
