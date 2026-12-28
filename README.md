@@ -2,7 +2,7 @@
 
 Pricing and hedging of equity structured products in Python, built from scratch with NumPy and SciPy.
 
-The project follows the work of a **structurer**: **price** a product, understand **what drives its coupon**, **hedge** an option and **measure the P&L** of the hedge. The logic is tested independently of the code it checks.
+The project follows the work of a **structurer**: **price** a product, understand **what drives its coupon**, **hedge** an option, **measure the P&L** of the hedge and **compare the model with the market**. The logic is tested independently of the code it checks.
 
 ## Highlights
 
@@ -10,6 +10,7 @@ The project follows the work of a **structurer**: **price** a product, understan
 - Monte Carlo pricing on simulated GBM paths, with standard errors and confidence intervals.
 - Delta-hedging simulator: discrete rebalancing, wrong volatility, transaction costs.
 - Reverse convertible and autocall pricing, with a fair coupon solver.
+- Real market data: Euro Stoxx 50 volatility, and a real autocall compared with its issuer's estimate.
 
 ## 1. Structured products
 
@@ -18,7 +19,7 @@ The project follows the work of a **structurer**: **price** a product, understan
 Nominal `N = 100`, investor's point of view.
 
 - **Reverse convertible**: a bond minus a put. A coupon is always paid; the capital is at risk if the final price is below the strike `K = k * S0`.
-- **Autocall**: at each yearly date, if the stock is above the call barrier `b * S0`, the note is redeemed with all coupons accrued so far. If it is never called, the nominal is repaid if the final price is above the protection barrier `p * S0`; otherwise the investor bears the fall of the stock from `S0`.
+- **Autocall**: at each yearly date, if the stock is above the call barrier `b * S0`, the note is redeemed with all coupons accrued so far. If it is never called, the nominal is repaid if the final price is above the protection barrier `p * S0`; otherwise the investor bears the fall of the stock from `S0`, possibly reduced by a buffer.
 
 The **fair coupon** `c*` is the coupon for which the product is worth exactly `N` at issue. It has a closed formula for the reverse convertible (checked by Monte Carlo) and is found by bisection for the autocall.
 
@@ -80,6 +81,14 @@ Black-Scholes with continuous dividend yield, Greeks, and European Monte Carlo c
 
 ![Monte Carlo convergence](docs/mc_convergence.png)
 
+## 4. Real market data
+
+**Volatility is far from constant.** On the Euro Stoxx 50 (2008-2026), the one-year volatility ranges from 10% to 42%.
+
+![Rolling volatility](docs/stoxx50_rolling_vol.png)
+
+**A real product.** A 5-year Barclays autocall (August 2026) is priced at **94.13%** of nominal by this model, against an issuer estimate of **97.28%**. Assumptions were fixed beforehand. No single parameter closes the 3-point gap within the tested ranges; the model has no volatility surface, and dividends and funding spread are assumptions. See notebook 04.
+
 ## Repository layout
 
 ```
@@ -88,12 +97,15 @@ Black-Scholes with continuous dividend yield, Greeks, and European Monte Carlo c
 │   ├── monte_carlo.py       Monte Carlo pricers
 │   ├── paths.py             GBM path simulation (exact scheme)
 │   ├── hedging.py           delta-hedging P&L simulator
-│   └── products.py          product payoffs and fair coupon solver
+│   ├── products.py          product payoffs and fair coupon solver
+│   └── market_data.py       price loading and rolling volatility
+├── scripts/                 market data download
 ├── tests/                   pytest tests for each module
 ├── notebooks/
 │   ├── 01_black_scholes_greeks_mc.ipynb
 │   ├── 02_delta_hedging.ipynb
-│   └── 03_pricing.ipynb
+│   ├── 03_pricing.ipynb
+│   └── 04_real_data.ipynb
 └── docs/                    figures
 ```
 
@@ -105,6 +117,8 @@ cd Structured-Products-Pricing
 conda create -n structu python=3.11
 conda activate structu
 conda install numpy scipy pandas matplotlib pytest jupyter
+pip install yfinance
+python scripts/download_data.py   # needed for notebook 04
 pytest -v
 ```
 
@@ -131,21 +145,22 @@ bisect_fair_coupon(price, target=100, c_low=0.0, c_high=1.0)   # about 0.118
 
 ## Validation
 
-179 tests, designed to be independent of the code they check:
+181 tests, designed to be independent of the code they check:
 
 - put-call parity and finite-difference Greeks;
 - Monte Carlo against Black-Scholes, within 3 standard errors;
 - cross-checks between the autocall and the reverse convertible, and exact barrier cases;
-- the coupon solver tested on functions with known roots.
+- the coupon solver tested on functions with known roots;
+- rolling volatility tested on a series with a known result.
 
 The tests were challenged by **deliberately breaking the code** to make sure that the expected test fails.
 
 ## Limits of the model
 
 - **Constant volatility**, with no smile or skew, and no jumps.
-- **No issuer credit risk**, no margin or fees.
+- **No issuer credit risk** in the structured product examples, and no margin or fees.
 - **Constant rate**, and no dividends in the structured product examples.
-- **Not calibrated on market data**: volatility is an assumption.
+- **Not calibrated on an implied volatility surface**: volatility is assumed or historical.
 - **Risk-neutral probabilities** are pricing tools, not forecasts.
 - **Simplified transaction costs** in the hedging simulator.
 
