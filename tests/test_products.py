@@ -334,6 +334,14 @@ def test_autocall_se_scaling():
     # 3. Assert : se_small / 2 == approx(se_large, rel=0.05).
     assert se_small_n / 2 == pytest.approx(se_large_n, rel=0.05), "Problem : Theory is not met by simulation. Theory states 4 times greater the simulation, 2 times lower the se"
 
+def test_autocall_buffer():
+    P = AUTOCALL_BASE
+    S = np.array([[100.0, 80.0, 60.0, 50.0]])  # never called, ends at 50%
+    payoff, theta = pr.autocall_payoff(S=S, N=P["N"], b=P["b"], p=0.85, c=P["c"], T=P["T"], buffer = 0.15)
+    expected_payoff = 65
+    expected_theta = P["T"]
+    assert payoff == expected_payoff, f"Payoff should be {expected_payoff}, but is {payoff}"
+    assert theta == expected_theta, f"Theta should be {expected_theta}, but is {theta}"
 
 # ----------------------------------------------------------------------------------------
 # Fair coupon solver: bisection on a deterministic price function

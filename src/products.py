@@ -33,7 +33,7 @@ def reverse_convertible_payoff(S, N, k, c):
     return payoffs
 
 
-def autocall_payoff(S, N, b, p, c, T):
+def autocall_payoff(S, N, b, p, c, T, buffer=0.0):
     """Amount and payment date of a simplified autocall, per path.
 
     Observation is discrete, on the dates t_i = i*T/m for i = 1..m, where
@@ -61,6 +61,10 @@ def autocall_payoff(S, N, b, p, c, T):
     p : protection barrier as a fraction of S0 (p < b), so that P = p * S0.
     c : coupon per period, as a fraction of the nominal.
     T : maturity in years (last observation date).
+    buffer : float, optional
+        Fraction of the nominal added back to the loss when the note ends
+        below the protection barrier (default 0: full loss from S0).
+        buffer = 1 - p gives a payoff continuous at the barrier.
 
     Returns
     -------
@@ -90,7 +94,7 @@ def autocall_payoff(S, N, b, p, c, T):
     first_idx = called.argmax(axis=1)  # 0-based index of the first breach (unreliable if any_call is False)
     tau = first_idx + 1                  # observation number of the first breach (1..m)
 
-    X = np.where(any_call, N*(1+tau*c), np.where(S_T >= P, N, N*(S_T/S0))) # payoff
+    X = np.where(any_call, N*(1+tau*c), np.where(S_T >= P, N, N*(S_T/S0 + buffer))) # payoff
 
     theta = np.where(any_call, tau*T/m, T) # payment date
 
